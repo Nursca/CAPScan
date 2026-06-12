@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.base.json",
+  "files": [],
+  "references": [
+    { "path": "packages/cache" },
+    { "path": "packages/rpc" },
+    { "path": "packages/types" },
+    { "path": "services/agent-health" },
+    { "path": "services/cap-sandbox" },
+    { "path": "services/order-trace" }
+  ]
+}

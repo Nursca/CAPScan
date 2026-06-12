@@ -1,0 +1,43 @@
+{
+  "name": "capscan",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CAPScan — Developer tooling agent for the CROO Agent Protocol",
+  "workspaces": [
+    "packages/*",
+    "services/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "ts-node services/agent-health/src/index.ts & ts-node services/cap-sandbox/src/index.ts & ts-node services/order-trace/src/index.ts",
+    "dev:health": "ts-node services/agent-health/src/index.ts",
+    "dev:sandbox": "ts-node services/cap-sandbox/src/index.ts",
+    "dev:trace": "ts-node services/order-trace/src/index.ts",
+    "setup": "ts-node scripts/setup-all.ts",
+    "smoke": "ts-node scripts/smoke-test.ts",
+    "lint": "eslint . --ext .ts",
+    "test": "jest",
+    "typecheck": "tsc -b --noEmit"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.12.12",
+    "@typescript-eslint/eslint-plugin": "^7.10.0",
+    "@typescript-eslint/parser": "^7.10.0",
+    "eslint": "^8.57.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  },
+  "dependencies": {
+    "@croo-network/sdk": "^0.2.1",
+    "dotenv": "^16.4.5",
+    "lru-cache": "^11.0.0",
+    "viem": "^2.13.3",
+    "zod": "^3.23.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@capscan/order-trace",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "dependencies": {
+    "@capscan/types": "*",
+    "@capscan/rpc": "*",
+    "@capscan/cache": "*"
+  }
+}

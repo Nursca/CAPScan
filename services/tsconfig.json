@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/types" },
+    { "path": "./packages/rpc" },
+    { "path": "./packages/cache" },
+    { "path": "./services/agent-health" },
+    { "path": "./services/cap-sandbox" },
+    { "path": "./services/order-trace" }
+  ]
+}
