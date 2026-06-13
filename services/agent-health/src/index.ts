@@ -1,129 +1,162 @@
 /**
  * index.ts — agent.health provider
  *
- * This is the long-running process that:
- * 1. Connects to CROO via WebSocket (AgentClient)
- * 2. Listens for incoming CAP order events
- * 3. Auto-accepts negotiations
- * 4. Processes paid orders and delivers JSON reports
+ * Long-running process that:
+ * 1. Connects to CROO via WebSocket (AgentClient + EventStream)
+ * 2. Auto-accepts all incoming negotiations
+ * 3. On OrderPaid: runs healthHandler and delivers the JSON report
+ *
+ * Real SDK pattern (from @croo-network/sdk README):
+ *   const stream = await client.connectWebSocket()
+ *   stream.on(EventType.NegotiationCreated, handler)
+ *   stream.on(EventType.OrderPaid, handler)
+ *   client.deliverOrder(orderId, { deliverableType, deliverableText })
  *
  * Usage: npx ts-node services/agent-health/src/index.ts
  */
 import "dotenv/config";
+import {
+  AgentClient,
+  EventType,
+  DeliverableType,
+  APIError,
+  isNotFound,
+} from "@croo-network/sdk";
+import type { Event } from "@croo-network/sdk";
 import { healthHandler } from "./handler";
 import type { HealthRequest } from "@capscan/types";
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { AgentClient } = require("@croo-network/sdk");
-
-// Validate required env vars before doing anything
-const SDK_KEY = process.env["CROO_SDK_KEY_HEALTH"];
-const SERVICE_ID = process.env["SERVICE_ID_HEALTH"];
+// ── env validation ────────────────────────────────────────────────────────────
+const SDK_KEY      = process.env["CROO_SDK_KEY_HEALTH"];
+const SERVICE_ID   = process.env["SERVICE_ID_HEALTH"];
+const API_URL      = process.env["CROO_API_URL"]  ?? "https://api.croo.network";
+const WS_URL       = process.env["CROO_WS_URL"]   ?? "wss://api.croo.network/ws";
+const RPC_URL      = process.env["BASE_L2_RPC_URL"] ?? "https://mainnet.base.org";
 
 if (!SDK_KEY) {
   console.error(
     "ERROR: CROO_SDK_KEY_HEALTH is not set.\n" +
-    "Run: npx ts-node services/agent-health/src/setup.ts"
+    "Register the service in the Agent Store dashboard and copy the SDK key."
   );
   process.exit(1);
 }
-
 if (!SERVICE_ID) {
-  console.error(
-    "ERROR: SERVICE_ID_HEALTH is not set.\n" +
-    "Run: npx ts-node services/agent-health/src/setup.ts"
-  );
+  console.error("ERROR: SERVICE_ID_HEALTH is not set.");
   process.exit(1);
 }
 
-const client = new AgentClient(SDK_KEY);
+// ── client ────────────────────────────────────────────────────────────────────
+const client = new AgentClient(
+  { baseURL: API_URL, wsURL: WS_URL, rpcURL: RPC_URL },
+  SDK_KEY
+);
 
-// -----------------------------------------------
-// Event: negotiation_received
-// Auto-accept all negotiations — no filtering needed
-// since our service accepts any valid agent_id input.
-// -----------------------------------------------
-client.on("negotiation_received", async (negotiation: { negotiationId: string }) => {
+// ── helpers ───────────────────────────────────────────────────────────────────
+async function safeDeliver(orderId: string, payload: unknown): Promise<void> {
   try {
-    await client.acceptNegotiation(negotiation.negotiationId);
-    console.log(`[agent.health] Accepted negotiation: ${negotiation.negotiationId}`);
-  } catch (err) {
-    console.error(`[agent.health] Failed to accept negotiation ${negotiation.negotiationId}:`, err);
-  }
-});
-
-// -----------------------------------------------
-// Event: order_paid
-// Parse the requirement JSON, run the handler,
-// and deliver the report (or a structured error).
-//
-// CRITICAL: We ALWAYS call deliverOrder — even on error.
-// Letting an order time out hurts CAPScan's own PTS.
-// -----------------------------------------------
-client.on("order_paid", async (order: { orderId: string; requirement: string }) => {
-  console.log(`[agent.health] Order received: ${order.orderId}`);
-
-  let request: HealthRequest;
-  try {
-    request = JSON.parse(order.requirement) as HealthRequest;
-  } catch {
-    // Malformed JSON — deliver error immediately
-    await client.deliverOrder({
-      orderId: order.orderId,
-      deliverable: {
-        type: "text",
-        content: JSON.stringify({
-          error: "INVALID_INPUT",
-          field: "requirement",
-          reason: "Could not parse requirement as JSON",
-        }),
-      },
+    await client.deliverOrder(orderId, {
+      deliverableType: DeliverableType.Text,
+      deliverableText: JSON.stringify(payload),
     });
-    return;
-  }
-
-  try {
-    const report = await healthHandler(request);
-    await client.deliverOrder({
-      orderId: order.orderId,
-      deliverable: {
-        type: "text",
-        content: JSON.stringify(report),
-      },
-    });
-    console.log(`[agent.health] Delivered report for order: ${order.orderId}`);
+    console.log(`[agent.health] ✓ delivered  order=${orderId}`);
   } catch (err) {
-    // Unexpected error — still deliver, don't let it timeout
-    console.error(`[agent.health] Unexpected error for order ${order.orderId}:`, err);
-    await client.deliverOrder({
-      orderId: order.orderId,
-      deliverable: {
-        type: "text",
-        content: JSON.stringify({
+    // Log but don't throw — we can't do anything more at this point
+    console.error(`[agent.health] ✗ deliverOrder failed for ${orderId}:`, err);
+  }
+}
+
+// ── bootstrap ─────────────────────────────────────────────────────────────────
+async function main() {
+  console.log(`[agent.health] connecting  service=${SERVICE_ID}`);
+  const stream = await client.connectWebSocket();
+
+  // ── event: new negotiation ───────────────────────────────────────────────
+  stream.on(EventType.NegotiationCreated, async (e: Event) => {
+    const negId = e.negotiation_id;
+    if (!negId) return;
+    try {
+      const result = await client.acceptNegotiation(negId);
+      console.log(`[agent.health] accepted    neg=${negId}  order=${result.order.orderId}`);
+    } catch (err) {
+      if (err instanceof APIError) {
+        console.error(`[agent.health] accept failed neg=${negId}: ${err.reason}`);
+      } else {
+        console.error(`[agent.health] accept failed neg=${negId}:`, err);
+      }
+    }
+  });
+
+  // ── event: order paid → run handler → deliver ───────────────────────────
+  stream.on(EventType.OrderPaid, async (e: Event) => {
+    const orderId = e.order_id;
+    if (!orderId) return;
+    console.log(`[agent.health] order_paid  order=${orderId}`);
+
+    // Fetch full order to get the requirements string
+    let requirementsStr = "";
+    try {
+      const order = await client.getOrder(orderId);
+      // requirements comes from the negotiation; fetch it
+      const neg = await client.getNegotiation(order.negotiationId);
+      requirementsStr = neg.requirements ?? "{}";
+    } catch (err) {
+      if (isNotFound(err)) {
+        await safeDeliver(orderId, {
           error: "INTERNAL_ERROR",
-          message: (err as Error).message,
-          retry: true,
-        }),
-      },
-    });
-  }
-});
+          message: "Order not found after payment event",
+          retry: false,
+        });
+        return;
+      }
+      await safeDeliver(orderId, {
+        error: "INTERNAL_ERROR",
+        message: (err as Error).message,
+        retry: true,
+      });
+      return;
+    }
 
-// -----------------------------------------------
-// Connect and start listening
-// -----------------------------------------------
-client.connect();
-console.log(`[agent.health] Provider listening on service: ${SERVICE_ID}`);
-console.log("[agent.health] Waiting for orders...\n");
+    // Parse the requirements JSON
+    let request: HealthRequest;
+    try {
+      request = JSON.parse(requirementsStr) as HealthRequest;
+    } catch {
+      await safeDeliver(orderId, {
+        error: "INVALID_INPUT",
+        field: "requirements",
+        reason: "Could not parse requirements as JSON. Expected: { agent_id: string }",
+      });
+      return;
+    }
 
-// Graceful shutdown
-process.on("SIGINT", () => {
-  console.log("\n[agent.health] Shutting down...");
-  client.disconnect?.();
-  process.exit(0);
-});
+    // Run the handler and deliver
+    const report = await healthHandler(request);
+    await safeDeliver(orderId, report);
+  });
 
-process.on("SIGTERM", () => {
-  client.disconnect?.();
-  process.exit(0);
+  // ── any unhandled event ──────────────────────────────────────────────────
+  stream.onAny((e: Event) => {
+    if (
+      e.type !== EventType.NegotiationCreated &&
+      e.type !== EventType.OrderPaid
+    ) {
+      console.log(`[agent.health] event      type=${e.type}`);
+    }
+  });
+
+  console.log("[agent.health] ✓ listening — waiting for orders\n");
+
+  // ── graceful shutdown ────────────────────────────────────────────────────
+  const shutdown = () => {
+    console.log("\n[agent.health] shutting down...");
+    stream.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+main().catch((err) => {
+  console.error("[agent.health] fatal startup error:", err);
+  process.exit(1);
 });

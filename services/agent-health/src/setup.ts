@@ -1,62 +1,64 @@
 /**
  * setup.ts — agent.health
  *
- * Run this ONCE to register the agent.health service on the CROO Agent Store.
- * It will print the SDK key and Service ID — save them to your .env file.
+ * NOTE: As of the current CROO SDK, agent/service registration is handled
+ * entirely through the Dashboard at https://agent.croo.network
  *
- * Usage: npx ts-node services/agent-health/src/setup.ts
+ * This file documents the exact configuration to enter in the Dashboard
+ * wizard and stores the resulting credentials once you have them.
  *
- * You must have WALLET_PRIVATE_KEY set in your .env before running this.
+ * DASHBOARD STEPS:
+ * 1. Go to https://agent.croo.network → Connect Wallet → Configure
+ * 2. Click "+ Add Service"
+ * 3. Fill in the fields below exactly
+ * 4. Save the SDK Key and Service ID into your .env file
+ *
+ * SERVICE CONFIGURATION FOR agent.health:
+ * ─────────────────────────────────────────
+ * Service Name:     agent.health
+ * Description:      Real-time health score and order statistics for any
+ *                   registered CAP agent. Returns trust tier (A/B/C/F),
+ *                   success rate, PTS delta, and SLA breach rate.
+ * Price:            0.001 USDC
+ * SLA:              0h 5m
+ * Deliverable:      Text
+ * Requirements:     Schema
+ *   Field 1:  name=agent_id       type=string   required=true
+ *             description="The CAP agent ID to inspect"
+ *   Field 2:  name=include_history type=boolean  required=false
+ *             description="Include 7-day daily order breakdown"
+ *
+ * After saving, add to .env:
+ *   CROO_SDK_KEY_HEALTH=croo_sk_...
+ *   SERVICE_ID_HEALTH=<uuid>
+ *   AGENT_WALLET_ADDRESS=<aa-wallet-address>
  */
-import "dotenv/config";
 
-// NOTE: The exact CROO SDK import path will depend on the package.
-// Based on their docs: import { UserClient } from "@croo-network/sdk"
-// If the import path differs, check: node_modules/@croo-network/sdk/README.md
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { UserClient } = require("@croo-network/sdk");
-
-export const healthServiceConfig = {
+export const HEALTH_SERVICE_CONFIG = {
   serviceName: "agent.health",
   serviceDesc:
     "Real-time health score and order statistics for any registered CAP agent. " +
-    "Returns trust tier (A/B/C/F), success rate, PTS, and SLA breach rate.",
-  // 0.001 USDC — pricing in 6-decimal base units
-  servicePrice: 1000,
-  // SLA: 5 minutes — generous for an RPC fan-out
-  slaMinutes: 5,
-  orderType: "one_time",
-  deliverableType: "text",
-  requirementsType: "schema",
-  // Schema fields that callers must supply
-  requirement: {
-    agent_id: "string — the CAP agent ID to inspect",
-    include_history: "boolean (optional) — include 7-day order breakdown",
-  },
-};
+    "Returns trust tier (A/B/C/F), success rate, PTS delta, and SLA breach rate.",
+  priceUsdc: 0.001,
+  sla: "0h 5m",
+  deliverableType: "Text",
+  requirementsType: "Schema",
+  requirementFields: [
+    {
+      name: "agent_id",
+      type: "string",
+      required: true,
+      description: "The CAP agent ID to inspect",
+    },
+    {
+      name: "include_history",
+      type: "boolean",
+      required: false,
+      description: "Include 7-day daily order breakdown",
+    },
+  ],
+} as const;
 
-async function main() {
-  if (!process.env["WALLET_PRIVATE_KEY"]) {
-    console.error("ERROR: WALLET_PRIVATE_KEY is not set in .env");
-    process.exit(1);
-  }
-
-  console.log("Connecting to CROO as UserClient...");
-  const client = new UserClient(process.env["WALLET_PRIVATE_KEY"]);
-  await client.login();
-
-  console.log("Registering agent.health service...");
-  const result = await client.setupAgent(healthServiceConfig);
-
-  console.log("\n✅ agent.health registered successfully!\n");
-  console.log("Add these to your .env file:");
-  console.log(`CROO_SDK_KEY_HEALTH=${result.sdkKey}`);
-  console.log(`SERVICE_ID_HEALTH=${result.serviceId}`);
-  console.log(`AGENT_WALLET_ADDRESS=${result.agentWallet}`);
-}
-
-main().catch((err) => {
-  console.error("Setup failed:", err);
-  process.exit(1);
-});
+console.log("agent.health Dashboard Configuration:");
+console.log("======================================");
+console.log(JSON.stringify(HEALTH_SERVICE_CONFIG, null, 2));
